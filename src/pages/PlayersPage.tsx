@@ -9,6 +9,8 @@ import { ConfirmModal } from '../components/ConfirmModal';
 import { PlayerInput } from '../services/domain';
 import { matchesSearch } from '../utils/search';
 import { BulkPlayerImportModal } from '../components/BulkPlayerImportModal';
+import { PlayerIdentifierBadge } from '../components/PlayerIdentifierBadge';
+import { getOptimiId, normalizePlayerIdentifierLabel } from '../utils/playerIdentifiers';
 
 export const PlayersPage: React.FC = () => {
   const { db, handleUpsertPlayer, handleDeletePlayer, handleBulkImportPlayers } = useEsports();
@@ -58,6 +60,7 @@ export const PlayersPage: React.FC = () => {
         [
           player.nickname,
           player.realName,
+          player.studentId,
           player.discord,
           player.generalNotes,
           ...player.gameProfiles.flatMap((gp) => [
@@ -120,7 +123,7 @@ export const PlayersPage: React.FC = () => {
             type="text"
             value={search}
             onChange={(e) => setSearch(e.target.value)}
-            placeholder="Oyuncu adı, gerçek ad, Discord, Riot ID, Optimi ID, FACEIT ara..."
+            placeholder="Oyuncu adı, Ad Soyad, Öğrenci No, Discord, Riot ID, Optimi ID, FACEIT ara..."
             className="w-full rounded-lg border border-zinc-700 bg-[#0c0e13] py-2 pr-3 pl-9 text-sm text-zinc-100 placeholder:text-zinc-500 focus:border-rose-700 focus:outline-none"
           />
         </div>
@@ -250,6 +253,14 @@ export const PlayersPage: React.FC = () => {
                   </div>
                 </div>
 
+                <div className="mt-3 flex flex-wrap gap-2">
+                  <PlayerIdentifierBadge label="Öğrenci No" value={player.studentId} />
+                  <PlayerIdentifierBadge
+                    label="Optimi ID"
+                    value={getOptimiId(player.customFields)}
+                  />
+                </div>
+
                 {/* Game Profiles summary */}
                 <div className="mt-3 space-y-1.5">
                   {player.gameProfiles.length === 0 ? (
@@ -289,9 +300,17 @@ export const PlayersPage: React.FC = () => {
                 </div>
 
                 {/* Custom Fields Pills */}
-                {player.customFields.length > 0 && (
+                {player.customFields.some(
+                  (field) =>
+                    normalizePlayerIdentifierLabel(field.title) !== 'optimiid'
+                ) && (
                   <div className="mt-3 flex flex-wrap gap-1.5">
-                    {player.customFields.map((cf) => (
+                    {player.customFields
+                      .filter(
+                        (field) =>
+                          normalizePlayerIdentifierLabel(field.title) !== 'optimiid'
+                      )
+                      .map((cf) => (
                       <span
                         key={cf.id}
                         className="inline-flex items-center gap-1 rounded-md border border-zinc-800 bg-zinc-900/90 px-2 py-0.5 text-[11px] text-zinc-300"
@@ -301,7 +320,7 @@ export const PlayersPage: React.FC = () => {
                         <span className="text-zinc-400">{cf.title}:</span>
                         <span className="font-mono text-zinc-100">{cf.value}</span>
                       </span>
-                    ))}
+                      ))}
                   </div>
                 )}
               </div>

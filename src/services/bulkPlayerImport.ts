@@ -7,10 +7,12 @@ export interface BulkPlayerImportRow {
   rowNumber: number;
   nickname: string;
   realName?: string;
+  studentId?: string;
   discord?: string;
   gameName?: string;
   inGameName?: string;
   rank?: string;
+  role?: string;
   score?: string;
   optimiId?: string;
   status: BulkImportRowStatus;
@@ -30,30 +32,98 @@ export type DuplicateImportStrategy = 'skip' | 'update';
 type ImportColumn =
   | 'nickname'
   | 'realName'
+  | 'studentId'
   | 'discord'
   | 'gameName'
   | 'inGameName'
   | 'rank'
+  | 'role'
   | 'score'
   | 'optimiId';
 
 const HEADER_ALIASES: Record<ImportColumn, string[]> = {
-  nickname: ['kullaniciadi', 'username', 'nickname', 'nick', 'oyuncuadi', 'oyuncu', 'ad'],
-  realName: ['gercekisim', 'realname', 'fullname', 'isimsoyisim', 'adsoyad'],
-  discord: ['discord', 'discordadi', 'discordusername', 'discordtag'],
-  gameName: ['oyunadi', 'oyun', 'game', 'gamename'],
+  nickname: [
+    'kullaniciadi',
+    'genelkullaniciadi',
+    'genelkullaniciadiusername',
+    'geneltakmaad',
+    'geneltakmaadnickname',
+    'geneltakmaadnicknameetiketsiz',
+    'generalusername',
+    'username',
+    'nickname',
+    'nick',
+    'oyuncuadi',
+    'oyuncu',
+    'ad',
+  ],
+  realName: [
+    'gercekisim',
+    'realname',
+    'fullname',
+    'isimsoyisim',
+    'adsoyad',
+    'adsoyadfullname',
+  ],
+  studentId: [
+    'ogrencino',
+    'ogrencinostudentid',
+    'ogrencinumara',
+    'ogrencinumarasi',
+    'studentid',
+    'studentno',
+    'studentnumber',
+    'schoolid',
+  ],
+  discord: [
+    'discord',
+    'discordadi',
+    'discordkullaniciadi',
+    'discordusername',
+    'discordtag',
+  ],
+  gameName: [
+    'oyunadi',
+    'oyun',
+    'oyunsecimi',
+    'oyunsecimigame',
+    'oynadiginizoyunusecin',
+    'game',
+    'gamename',
+  ],
   inGameName: [
     'oyunici',
     'oyuniciadi',
     'oyunicikullaniciadi',
+    'oyunicikullaniciadiign',
     'oyuniciusername',
     'oyuniciid',
     'ingamename',
     'ingameusername',
     'ingameid',
     'gamername',
+    'ign',
+    'sectiginizoyundakioyuniciadinizetiketdahil',
   ],
-  rank: ['rank', 'rütbe', 'rutbe', 'lig', 'tier'],
+  rank: [
+    'rank',
+    'rütbe',
+    'rutbe',
+    'lig',
+    'tier',
+    'mevcutranklig',
+    'sectiginizoyundakiguncelrankinizliginiz',
+  ],
+  role: [
+    'rol',
+    'mevki',
+    'rolmevki',
+    'role',
+    'roleposition',
+    'position',
+    'primaryrole',
+    'anaerol',
+  ],
   score: ['puan', 'score', 'ozelpuan', 'customscore', 'rating'],
   optimiId: ['optimiid', 'optimi', 'optimiidentifier'],
 };
@@ -155,6 +225,28 @@ function looksLikeTimestamp(value: string): boolean {
   return /^\d{1,4}[-/.]\d{1,2}[-/.]\d{1,4}(?:\s|$)/.test(trimmed);
 }
 
+function looksLikeStudentId(value: string | undefined): boolean {
+  const trimmed = value?.trim() || '';
+  return trimmed.length >= 3 && /\d/.test(trimmed) && /^[A-Za-z0-9/-]+$/.test(trimmed);
+}
+
+export function normalizeImportedNickname(
+  nickname: string,
+  inGameName?: string
+): { nickname: string; inGameName?: string } {
+  const trimmedNickname = nickname.trim();
+  const tagIndex = trimmedNickname.indexOf('#');
+  if (tagIndex < 0) {
+    return { nickname: trimmedNickname, inGameName: inGameName?.trim() || undefined };
+  }
+
+  const fullNickname = trimmedNickname;
+  return {
+    nickname: trimmedNickname.slice(0, tagIndex).trim(),
+    inGameName: inGameName?.trim() || fullNickname,
+  };
+}
+
 export function parseBulkPlayerImport(
   text: string,
   players: Player[]
@@ -172,43 +264,102 @@ export function parseBulkPlayerImport(
   const headerIndexes = getColumnIndexes(records[0]);
   const hasHeader = headerIndexes !== null;
   const firstRecordIsTimestamped =
-    !hasHeader && records[0].length >= 8 && looksLikeTimestamp(records[0][0]);
+    !hasHeader && records[0].length >= 7 && looksLikeTimestamp(records[0][0]);
   const positionalOffset = firstRecordIsTimestamped ? 1 : 0;
-  const isFormsSevenColumn = !hasHeader && records[0].length - positionalOffset >= 7;
-  const indexes: Partial<Record<ImportColumn, number>> = hasHeader
-    ? headerIndexes
-    : isFormsSevenColumn
-      ? {
-          nickname: positionalOffset,
-          realName: positionalOffset + 1,
-          discord: positionalOffset + 2,
-          gameName: positionalOffset + 3,
-          inGameName: positionalOffset + 4,
-          rank: positionalOffset + 5,
-          optimiId: positionalOffset + 6,
-        }
-      : {
-          nickname: positionalOffset,
-          realName: positionalOffset + 1,
-          discord: positionalOffset + 2,
-          gameName: positionalOffset + 3,
-          rank: positionalOffset + 4,
-          score: positionalOffset + 5,
-        };
+  const hasPreviousStudentLayout =
+    !hasHeader &&
+    (firstRecordIsTimestamped
+      ? records[0].length === 8 &&
+        (looksLikeStudentId(records[0][2]) ||
+          (!records[0][2]?.trim() && /\s/.test(records[0][1] || '')))
+      : records[0].length >= 7 &&
+        (looksLikeStudentId(records[0][1]) ||
+          (!records[0][1]?.trim() && /\s/.test(records[0][0] || ''))));
+  const hasNewFormsLayout =
+    !hasHeader &&
+    ((firstRecordIsTimestamped && records[0].length >= 9) ||
+      (!firstRecordIsTimestamped &&
+        records[0].length >= 8 &&
+        !hasPreviousStudentLayout));
+  const isLegacyShortFormsRow =
+    firstRecordIsTimestamped && records[0].length === 7;
+  const isFormsSevenColumn =
+    !hasHeader &&
+    (records[0].length - positionalOffset >= 7 ||
+      (firstRecordIsTimestamped && records[0].length - positionalOffset >= 6));
+  let indexes: Partial<Record<ImportColumn, number>>;
+  if (headerIndexes) {
+    indexes = headerIndexes;
+  } else if (hasNewFormsLayout) {
+    indexes = {
+      nickname: positionalOffset,
+      realName: positionalOffset + 1,
+      studentId: positionalOffset + 2,
+      discord: positionalOffset + 3,
+      gameName: positionalOffset + 4,
+      inGameName: positionalOffset + 5,
+      rank: positionalOffset + 6,
+      optimiId: positionalOffset + 7,
+    };
+  } else if (hasPreviousStudentLayout) {
+    indexes = {
+      realName: positionalOffset,
+      studentId: positionalOffset + 1,
+      nickname: positionalOffset + 2,
+      gameName: positionalOffset + 3,
+      inGameName: positionalOffset + 4,
+      rank: positionalOffset + 5,
+      role: positionalOffset + 6,
+      optimiId: positionalOffset + 7,
+    };
+  } else if (isLegacyShortFormsRow) {
+    indexes = {
+      realName: positionalOffset,
+      nickname: positionalOffset + 1,
+      gameName: positionalOffset + 2,
+      inGameName: positionalOffset + 3,
+      rank: positionalOffset + 4,
+      role: positionalOffset + 5,
+    };
+  } else if (isFormsSevenColumn) {
+    indexes = {
+      nickname: positionalOffset,
+      realName: positionalOffset + 1,
+      discord: positionalOffset + 2,
+      gameName: positionalOffset + 3,
+      inGameName: positionalOffset + 4,
+      rank: positionalOffset + 5,
+      optimiId: positionalOffset + 6,
+    };
+  } else {
+    indexes = {
+      nickname: positionalOffset,
+      realName: positionalOffset + 1,
+      discord: positionalOffset + 2,
+      gameName: positionalOffset + 3,
+      rank: positionalOffset + 4,
+      score: positionalOffset + 5,
+    };
+  }
   const dataRows = hasHeader ? records.slice(1) : records;
   const seenNicknames = new Map(
     players.map((player) => [normalizeText(player.nickname), player.id])
   );
 
   return dataRows.map((cells, index) => {
+    const rawNickname = getCell(cells, indexes, 'nickname');
+    const rawInGameName = getCell(cells, indexes, 'inGameName') || undefined;
+    const normalizedNickname = normalizeImportedNickname(rawNickname, rawInGameName);
     const row: BulkPlayerImportRow = {
       rowNumber: index + (hasHeader ? 2 : 1),
-      nickname: getCell(cells, indexes, 'nickname'),
+      nickname: normalizedNickname.nickname,
       realName: getCell(cells, indexes, 'realName') || undefined,
+      studentId: getCell(cells, indexes, 'studentId') || undefined,
       discord: getCell(cells, indexes, 'discord') || undefined,
       gameName: getCell(cells, indexes, 'gameName') || undefined,
-      inGameName: getCell(cells, indexes, 'inGameName') || undefined,
+      inGameName: normalizedNickname.inGameName,
       rank: getCell(cells, indexes, 'rank') || undefined,
+      role: getCell(cells, indexes, 'role') || undefined,
       score: getCell(cells, indexes, 'score') || undefined,
       optimiId: getCell(cells, indexes, 'optimiId') || undefined,
       status: 'new',
@@ -217,7 +368,7 @@ export function parseBulkPlayerImport(
     if (!row.nickname) {
       return { ...row, status: 'invalid', error: 'Kullanıcı adı boş.' };
     }
-    if ((row.inGameName || row.rank || row.score) && !row.gameName) {
+    if ((row.inGameName || row.rank || row.role || row.score) && !row.gameName) {
       return {
         ...row,
         status: 'invalid',
@@ -254,7 +405,8 @@ function mergeImportedProfile(
   gameName: string,
   inGameName: string | undefined,
   rank: string | undefined,
-  score: string | undefined
+  score: string | undefined,
+  role: string | undefined
 ): PlayerGameProfile[] {
   if (!gameName || isOtherGameSelection(gameName)) return player.gameProfiles;
   const existing = findGameProfile(player, game, gameName);
@@ -263,7 +415,7 @@ function mergeImportedProfile(
     gameNameSnapshot: game?.name || gameName,
     inGameName: inGameName || '',
     rank: rank || '',
-    primaryRole: '',
+    primaryRole: role || '',
     secondaryRole: '',
     customScore: score || '',
     notes: '',
@@ -286,6 +438,7 @@ function mergeImportedProfile(
           gameNameSnapshot: game?.name || profile.gameNameSnapshot || gameName,
           inGameName: inGameName || profile.inGameName,
           rank: rank || '',
+          primaryRole: role || profile.primaryRole,
           customScore: score || profile.customScore,
         }
       : profile
@@ -325,6 +478,7 @@ export function applyBulkPlayerImport(
       players[existingIndex] = {
         ...existing,
         realName: row.realName || existing.realName,
+        studentId: row.studentId || existing.studentId,
         discord: row.discord || existing.discord,
         gameProfiles: mergeImportedProfile(
           existing,
@@ -332,7 +486,8 @@ export function applyBulkPlayerImport(
           row.gameName || '',
           row.inGameName,
           row.rank,
-          row.score
+          row.score,
+          row.role
         ),
         customFields: importedCustomFields,
         updatedAt: new Date().toISOString(),
@@ -349,6 +504,7 @@ export function applyBulkPlayerImport(
       id: generateId('player'),
       nickname: row.nickname.trim(),
       realName: row.realName || undefined,
+      studentId: row.studentId || undefined,
       discord: row.discord || undefined,
       status: 'active',
       gameProfiles: mergeImportedProfile(
@@ -365,7 +521,8 @@ export function applyBulkPlayerImport(
         row.gameName || '',
         row.inGameName,
         row.rank,
-        row.score
+        row.score,
+        row.role
       ),
       customFields: mergeOptimiId([], row.optimiId),
       createdAt: now,

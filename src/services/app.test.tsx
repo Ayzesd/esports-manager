@@ -82,6 +82,9 @@ describe('App UI Integration', () => {
       playersNavBtn!.click();
     });
     expect(container.textContent).toContain('Merkezi Oyuncu Havuzu');
+    expect(container.textContent).toContain('Öğrenci No:');
+    expect(container.textContent).toContain('Optimi ID:');
+    expect(container.textContent).toContain('Belirtilmedi');
 
     // Requirement 3: Select Valorant -> shows "VALORANT — 2 Oyuncu"
     const gameSelect = container.querySelector('select[aria-label="Oyuna göre filtrele"]') as HTMLSelectElement;
@@ -110,6 +113,73 @@ describe('App UI Integration', () => {
     await act(async () => {
       root.unmount();
     });
+    container.remove();
+  });
+
+  it('creates, edits, searches, and exposes the copy control for a student ID', async () => {
+    const container = document.createElement('div');
+    document.body.appendChild(container);
+    const root = createRoot(container);
+    await act(async () => root.render(<App />));
+
+    const playersButton = Array.from(container.querySelectorAll('button')).find((button) =>
+      button.textContent?.includes('Oyuncu Havuzu')
+    );
+    await act(async () => playersButton?.click());
+
+    const newPlayerButton = Array.from(container.querySelectorAll('button')).find((button) =>
+      button.textContent?.includes('Yeni Oyuncu Ekle')
+    );
+    await act(async () => newPlayerButton?.click());
+    const formDialog = container.querySelector('[role="dialog"]')!;
+    await act(async () => {
+      setNativeInputValue(
+        formDialog.querySelector('input[placeholder="Örn: ShadowTR"]') as HTMLInputElement,
+        'ShadowTR'
+      );
+      setNativeInputValue(
+        formDialog.querySelector('#player-student-id') as HTMLInputElement,
+        '202400123'
+      );
+      setNativeInputValue(
+        formDialog.querySelector('#player-optimi-id') as HTMLInputElement,
+        'OPT-2024'
+      );
+    });
+    expect(formDialog.querySelector('button[aria-label="Öğrenci No kopyala"]')).toBeTruthy();
+    expect(formDialog.querySelector('button[aria-label="Optimi ID kopyala"]')).toBeTruthy();
+
+    const saveButton = Array.from(formDialog.querySelectorAll('button')).find((button) =>
+      button.textContent?.includes('Oyuncuyu Kaydet')
+    );
+    await act(async () => saveButton?.click());
+    expect(new LocalStorageAdapter(STORAGE_KEY).load().players[0]).toMatchObject({
+      nickname: 'ShadowTR',
+      studentId: '202400123',
+      customFields: [expect.objectContaining({ title: 'Optimi ID', value: 'OPT-2024' })],
+    });
+
+    const searchInput = container.querySelector(
+      'input[placeholder*="Öğrenci No"]'
+    ) as HTMLInputElement;
+    await act(async () => setNativeInputValue(searchInput, '202400123'));
+    expect(container.textContent).toContain('ShadowTR');
+
+    const editButton = container.querySelector('button[title="Düzenle"]') as HTMLButtonElement;
+    await act(async () => editButton.click());
+    const editDialog = container.querySelector('[role="dialog"]')!;
+    const studentIdInput = editDialog.querySelector('#player-student-id') as HTMLInputElement;
+    expect(studentIdInput.value).toBe('202400123');
+    expect((editDialog.querySelector('#player-optimi-id') as HTMLInputElement).value).toBe('OPT-2024');
+    await act(async () => setNativeInputValue(studentIdInput, '202400456'));
+
+    const updateButton = Array.from(editDialog.querySelectorAll('button')).find((button) =>
+      button.textContent?.includes('Oyuncuyu Güncelle')
+    );
+    await act(async () => updateButton?.click());
+    expect(new LocalStorageAdapter(STORAGE_KEY).load().players[0].studentId).toBe('202400456');
+
+    await act(async () => root.unmount());
     container.remove();
   });
 
@@ -693,6 +763,66 @@ describe('App UI Integration', () => {
     expect(saved.players.some((player) => player.nickname === 'Çağrı')).toBe(true);
     expect(saved.players.some((player) => player.nickname === 'Gökhan')).toBe(true);
     expect(container.textContent).toContain('2 yeni, 1 güncellendi, 1 atlandı');
+
+    await act(async () => root.unmount());
+    container.remove();
+  });
+
+  it('lets the operator edit a student ID in the new Google Forms import preview', async () => {
+    const container = document.createElement('div');
+    document.body.appendChild(container);
+    const root = createRoot(container);
+    await act(async () => root.render(<App />));
+
+    const playersButton = Array.from(container.querySelectorAll('button')).find((button) =>
+      button.textContent?.includes('Oyuncu Havuzu')
+    );
+    await act(async () => playersButton?.click());
+    const importButton = Array.from(container.querySelectorAll('button')).find((button) =>
+      button.textContent?.includes('Toplu İçe Aktar')
+    );
+    await act(async () => importButton?.click());
+
+    const dialog = container.querySelector('[role="dialog"]')!;
+    const textarea = dialog.querySelector('textarea')!;
+    await act(async () => {
+      setNativeInputValue(
+        textarea,
+        'Zaman Damgası,Genel Takma Ad / Nickname (Etiketsiz),Ad Soyad,Öğrenci No,Discord Kullanıcı Adı,Oynadığınız Oyunu Seçin,Seçtiğiniz Oyundaki Oyun İçi Adınız (Etiket Dahil),Seçtiğiniz Oyundaki Güncel Rankınız / Liginiz,Optimi ID\n' +
+          '2025-03-01 10:30:00,ada#01,Ada Yılmaz,202500001,ada.discord,DİĞER,,,OPT-OLD'
+      );
+    });
+
+    const studentIdInput = dialog.querySelector(
+      'input[aria-label="Öğrenci No, satır 2"]'
+    ) as HTMLInputElement;
+    expect(studentIdInput.value).toBe('202500001');
+    await act(async () => setNativeInputValue(studentIdInput, '202500099'));
+    expect(
+      (dialog.querySelector('input[aria-label="Takma Ad, satır 2"]') as HTMLInputElement).value
+    ).toBe('ada');
+    expect(
+      (dialog.querySelector('input[aria-label="Oyun İçi Ad, satır 2"]') as HTMLInputElement).value
+    ).toBe('ada#01');
+    const optimiInput = dialog.querySelector(
+      'input[aria-label="Optimi ID, satır 2"]'
+    ) as HTMLInputElement;
+    expect(optimiInput.value).toBe('OPT-OLD');
+    await act(async () => setNativeInputValue(optimiInput, 'OPT-NEW'));
+
+    const confirmButton = Array.from(dialog.querySelectorAll('button')).find((button) =>
+      button.textContent?.includes('İçe Aktar')
+    );
+    await act(async () => confirmButton?.click());
+
+    expect(new LocalStorageAdapter(STORAGE_KEY).load().players[0]).toMatchObject({
+      nickname: 'ada',
+      realName: 'Ada Yılmaz',
+      studentId: '202500099',
+      discord: 'ada.discord',
+      gameProfiles: [],
+      customFields: [expect.objectContaining({ title: 'Optimi ID', value: 'OPT-NEW' })],
+    });
 
     await act(async () => root.unmount());
     container.remove();

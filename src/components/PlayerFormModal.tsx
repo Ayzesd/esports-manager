@@ -1,7 +1,9 @@
-import React, { useEffect, useState } from 'react';
-import { Gamepad2, Plus, Tag, Trash2, User, X } from 'lucide-react';
+import React, { useEffect, useRef, useState } from 'react';
+import { Check, Copy, Gamepad2, Plus, Tag, Trash2, User, X } from 'lucide-react';
 import { Game, Player, PlayerCustomField, PlayerGameProfile, PlayerStatus } from '../types/esports';
 import { PlayerInput } from '../services/domain';
+import { copyToClipboard } from '../services/exportService';
+import { normalizePlayerIdentifierLabel } from '../utils/playerIdentifiers';
 
 interface PlayerFormModalProps {
   isOpen: boolean;
@@ -28,19 +30,40 @@ export const PlayerFormModal: React.FC<PlayerFormModalProps> = ({
 }) => {
   const [nickname, setNickname] = useState('');
   const [realName, setRealName] = useState('');
+  const [studentId, setStudentId] = useState('');
+  const [optimiId, setOptimiId] = useState('');
+  const [optimiIdNote, setOptimiIdNote] = useState('');
+  const [identifierCopyStatus, setIdentifierCopyStatus] = useState<
+    'idle' | 'studentId-copied' | 'studentId-failed' | 'optimiId-copied' | 'optimiId-failed'
+  >('idle');
   const [discord, setDiscord] = useState('');
   const [generalNotes, setGeneralNotes] = useState('');
   const [status, setStatus] = useState<PlayerStatus>('active');
   const [gameProfiles, setGameProfiles] = useState<DraftGameProfile[]>([]);
   const [customFields, setCustomFields] = useState<DraftCustomField[]>([]);
   const [error, setError] = useState<string | null>(null);
+  const copyTimer = useRef<number | null>(null);
+
+  useEffect(
+    () => () => {
+      if (copyTimer.current !== null) window.clearTimeout(copyTimer.current);
+    },
+    []
+  );
 
   useEffect(() => {
     if (!isOpen) return;
     setError(null);
+    setIdentifierCopyStatus('idle');
     if (editingPlayer) {
       setNickname(editingPlayer.nickname);
       setRealName(editingPlayer.realName || '');
+      setStudentId(editingPlayer.studentId || '');
+      const savedOptimiId = editingPlayer.customFields.find(
+        (field) => normalizePlayerIdentifierLabel(field.title) === 'optimiid'
+      );
+      setOptimiId(savedOptimiId?.value || '');
+      setOptimiIdNote(savedOptimiId?.note || '');
       setDiscord(editingPlayer.discord || '');
       setGeneralNotes(editingPlayer.generalNotes || '');
       setStatus(editingPlayer.status);
@@ -58,16 +81,21 @@ export const PlayerFormModal: React.FC<PlayerFormModalProps> = ({
         }))
       );
       setCustomFields(
-        editingPlayer.customFields.map((cf, idx) => ({
+        editingPlayer.customFields
+          .filter((cf) => normalizePlayerIdentifierLabel(cf.title) !== 'optimiid')
+          .map((cf, idx) => ({
           localKey: cf.id || `cf_${idx}`,
           title: cf.title,
           value: cf.value,
           note: cf.note || '',
-        }))
+          }))
       );
     } else {
       setNickname('');
       setRealName('');
+      setStudentId('');
+      setOptimiId('');
+      setOptimiIdNote('');
       setDiscord('');
       setGeneralNotes('');
       setStatus('active');
@@ -77,6 +105,25 @@ export const PlayerFormModal: React.FC<PlayerFormModalProps> = ({
   }, [isOpen, editingPlayer]);
 
   if (!isOpen) return null;
+
+  const handleCopyIdentifier = async (identifier: 'studentId' | 'optimiId') => {
+    const value = (identifier === 'studentId' ? studentId : optimiId).trim();
+    if (!value) return;
+    const copied = await copyToClipboard(value);
+    setIdentifierCopyStatus(
+      identifier === 'studentId'
+        ? copied
+          ? 'studentId-copied'
+          : 'studentId-failed'
+        : copied
+          ? 'optimiId-copied'
+          : 'optimiId-failed'
+    );
+    if (copyTimer.current !== null) window.clearTimeout(copyTimer.current);
+    if (copied) {
+      copyTimer.current = window.setTimeout(() => setIdentifierCopyStatus('idle'), 1500);
+    }
+  };
 
   const addEmptyGameProfile = () => {
     const defaultGame = games[0];
@@ -153,11 +200,17 @@ export const PlayerFormModal: React.FC<PlayerFormModalProps> = ({
       {
         nickname: nickname.trim(),
         realName: realName.trim() || undefined,
+        studentId: studentId.trim() || undefined,
         discord: discord.trim() || undefined,
         generalNotes: generalNotes.trim() || undefined,
         status,
         gameProfiles: gameProfiles.map(({ localKey: _k, ...rest }) => rest),
-        customFields: customFields.map(({ localKey: _k, ...rest }) => rest),
+        customFields: [
+          ...customFields.map(({ localKey: _k, ...rest }) => rest),
+          ...(optimiId.trim()
+            ? [{ title: 'Optimi ID', value: optimiId.trim(), note: optimiIdNote.trim() || undefined }]
+            : []),
+        ],
       },
       editingPlayer?.id
     );
@@ -223,7 +276,7 @@ export const PlayerFormModal: React.FC<PlayerFormModalProps> = ({
 
               <div>
                 <label className="mb-1 block text-xs font-medium text-zinc-300">
-                  Gerçek Adı (İsteğe Bağlı)
+                  Ad Soyad (İsteğe Bağlı)
                 </label>
                 <input
                   type="text"
@@ -232,6 +285,118 @@ export const PlayerFormModal: React.FC<PlayerFormModalProps> = ({
                   placeholder="Ad Soyad"
                   className="w-full rounded-lg border border-zinc-700 bg-[#0b0d12] px-3 py-2 text-sm text-zinc-100 placeholder:text-zinc-500 focus:border-rose-700 focus:outline-none"
                 />
+              </div>
+
+              <div>
+                <label
+                  htmlFor="player-student-id"
+                  className="mb-1 flex items-center justify-between gap-2 text-xs font-medium text-zinc-300"
+                >
+                  <span>Öğrenci No</span>
+                  <span className="rounded border border-accent-700/50 bg-accent-tint-15 px-1.5 py-0.5 text-[9px] font-semibold tracking-wide text-accent-200">
+                    ID
+                  </span>
+                </label>
+                <div className="flex items-center gap-1">
+                  <input
+                    id="player-student-id"
+                    type="text"
+                    value={studentId}
+                    onChange={(e) => {
+                      setStudentId(e.target.value);
+                      setIdentifierCopyStatus('idle');
+                    }}
+                    placeholder="Örn: 202400123"
+                    className="w-full min-w-0 rounded-lg border border-zinc-700 bg-[#0b0d12] px-3 py-2 text-sm font-mono text-zinc-100 placeholder:font-sans placeholder:text-zinc-500 focus:border-rose-700 focus:outline-none"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => void handleCopyIdentifier('studentId')}
+                    disabled={!studentId.trim()}
+                    aria-label={identifierCopyStatus === 'studentId-copied' ? 'Öğrenci No kopyalandı' : 'Öğrenci No kopyala'}
+                    title={
+                      identifierCopyStatus === 'studentId-copied'
+                        ? 'Kopyalandı'
+                        : identifierCopyStatus === 'studentId-failed'
+                          ? 'Kopyalanamadı'
+                          : 'Öğrenci No kopyala'
+                    }
+                    className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-zinc-700 bg-zinc-900 transition-colors disabled:cursor-not-allowed disabled:opacity-40 ${
+                      identifierCopyStatus === 'studentId-copied'
+                        ? 'text-emerald-400'
+                        : identifierCopyStatus === 'studentId-failed'
+                          ? 'text-rose-400'
+                          : 'text-zinc-400 hover:bg-zinc-800 hover:text-zinc-100'
+                    }`}
+                  >
+                    {identifierCopyStatus === 'studentId-copied' ? (
+                      <Check className="h-4 w-4" />
+                    ) : (
+                      <Copy className="h-4 w-4" />
+                    )}
+                  </button>
+                </div>
+                {identifierCopyStatus === 'studentId-failed' && (
+                  <p role="alert" className="mt-1 text-[10px] text-rose-300">
+                    Öğrenci No panoya kopyalanamadı.
+                  </p>
+                )}
+              </div>
+
+              <div>
+                <label
+                  htmlFor="player-optimi-id"
+                  className="mb-1 flex items-center justify-between gap-2 text-xs font-medium text-zinc-300"
+                >
+                  <span>Optimi ID</span>
+                  <span className="rounded border border-accent-700/50 bg-accent-tint-15 px-1.5 py-0.5 text-[9px] font-semibold tracking-wide text-accent-200">
+                    ID
+                  </span>
+                </label>
+                <div className="flex items-center gap-1">
+                  <input
+                    id="player-optimi-id"
+                    type="text"
+                    value={optimiId}
+                    onChange={(e) => {
+                      setOptimiId(e.target.value);
+                      setIdentifierCopyStatus('idle');
+                    }}
+                    placeholder="Optimi ID"
+                    className="w-full min-w-0 rounded-lg border border-zinc-700 bg-[#0b0d12] px-3 py-2 text-sm font-mono text-zinc-100 placeholder:font-sans placeholder:text-zinc-500 focus:border-rose-700 focus:outline-none"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => void handleCopyIdentifier('optimiId')}
+                    disabled={!optimiId.trim()}
+                    aria-label={identifierCopyStatus === 'optimiId-copied' ? 'Optimi ID kopyalandı' : 'Optimi ID kopyala'}
+                    title={
+                      identifierCopyStatus === 'optimiId-copied'
+                        ? 'Kopyalandı'
+                        : identifierCopyStatus === 'optimiId-failed'
+                          ? 'Kopyalanamadı'
+                          : 'Optimi ID kopyala'
+                    }
+                    className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-zinc-700 bg-zinc-900 transition-colors disabled:cursor-not-allowed disabled:opacity-40 ${
+                      identifierCopyStatus === 'optimiId-copied'
+                        ? 'text-emerald-400'
+                        : identifierCopyStatus === 'optimiId-failed'
+                          ? 'text-rose-400'
+                          : 'text-zinc-400 hover:bg-zinc-800 hover:text-zinc-100'
+                    }`}
+                  >
+                    {identifierCopyStatus === 'optimiId-copied' ? (
+                      <Check className="h-4 w-4" />
+                    ) : (
+                      <Copy className="h-4 w-4" />
+                    )}
+                  </button>
+                </div>
+                {identifierCopyStatus === 'optimiId-failed' && (
+                  <p role="alert" className="mt-1 text-[10px] text-rose-300">
+                    Optimi ID panoya kopyalanamadı.
+                  </p>
+                )}
               </div>
 
               <div>

@@ -56,6 +56,7 @@ export interface Player {
   id: string;
   nickname: string;
   realName?: string;
+  studentId?: string;
   discord?: string;
   generalNotes?: string;
   status: PlayerStatus;
@@ -89,6 +90,7 @@ export interface TournamentPlayerGameSnapshot {
 export interface TournamentPlayerSnapshot {
   nickname: string;
   realName?: string;
+  studentId?: string;
   discord?: string;
   generalNotes?: string;
   gameProfile?: TournamentPlayerGameSnapshot;

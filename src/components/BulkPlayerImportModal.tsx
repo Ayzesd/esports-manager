@@ -4,6 +4,7 @@ import {
   BulkPlayerImportRow,
   DuplicateImportStrategy,
   isOtherGameSelection,
+  normalizeImportedNickname,
   parseBulkPlayerImport,
 } from '../services/bulkPlayerImport';
 import { downloadTextFile, exportTournamentBackupJson } from '../services/exportService';
@@ -32,6 +33,16 @@ const rowStatusClasses = {
   invalid: 'border-rose-800 bg-rose-950/50 text-rose-200',
 } as const;
 
+type EditableImportColumn =
+  | 'nickname'
+  | 'realName'
+  | 'studentId'
+  | 'discord'
+  | 'gameName'
+  | 'inGameName'
+  | 'rank'
+  | 'optimiId';
+
 export const BulkPlayerImportModal: React.FC<BulkPlayerImportModalProps> = ({
   isOpen,
   db,
@@ -42,11 +53,51 @@ export const BulkPlayerImportModal: React.FC<BulkPlayerImportModalProps> = ({
   const [strategy, setStrategy] = useState<DuplicateImportStrategy>('skip');
   const [fileError, setFileError] = useState<string | null>(null);
   const [importError, setImportError] = useState<string | null>(null);
+  const [rowOverrides, setRowOverrides] = useState<
+    Record<number, Partial<Pick<BulkPlayerImportRow, EditableImportColumn>>>
+  >({});
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
-  const rows = useMemo(
+  const parsedRows = useMemo(
     () => parseBulkPlayerImport(text, db.players),
     [text, db.players]
+  );
+  const rows = useMemo(
+    () => {
+      const seenNicknames = new Map(
+        db.players.map((player) => [
+          player.nickname.trim().toLocaleLowerCase('tr-TR'),
+          player.id,
+        ])
+      );
+
+      return parsedRows.map((parsedRow) => {
+        const row = { ...parsedRow, ...rowOverrides[parsedRow.rowNumber] };
+        const normalized = normalizeImportedNickname(row.nickname, row.inGameName);
+        row.nickname = normalized.nickname;
+        row.inGameName = normalized.inGameName;
+
+        if (!row.nickname) {
+          return { ...row, status: 'invalid' as const, error: 'Kullanıcı adı boş.' };
+        }
+        if ((row.inGameName || row.rank || row.role || row.score) && !row.gameName) {
+          return {
+            ...row,
+            status: 'invalid' as const,
+            error: 'Oyun içi kullanıcı adı, rank veya puan girildiğinde Oyun Adı da gereklidir.',
+          };
+        }
+
+        const key = row.nickname.toLocaleLowerCase('tr-TR');
+        const matchedPlayerId = seenNicknames.get(key);
+        if (matchedPlayerId) {
+          return { ...row, status: 'duplicate' as const, matchedPlayerId };
+        }
+        seenNicknames.set(key, `pending:${row.rowNumber}`);
+        return { ...row, status: 'new' as const, error: undefined, matchedPlayerId: undefined };
+      });
+    },
+    [parsedRows, rowOverrides, db.players]
   );
   const newCount = rows.filter((row) => row.status === 'new').length;
   const duplicateCount = rows.filter((row) => row.status === 'duplicate').length;
@@ -63,6 +114,7 @@ export const BulkPlayerImportModal: React.FC<BulkPlayerImportModalProps> = ({
     try {
       const contents = await file.text();
       setText(contents);
+      setRowOverrides({});
     } catch (error) {
       setFileError(error instanceof Error ? error.message : 'Dosya okunamadı.');
     } finally {
@@ -75,6 +127,7 @@ export const BulkPlayerImportModal: React.FC<BulkPlayerImportModalProps> = ({
     try {
       onImport(rows, strategy);
       setText('');
+      setRowOverrides({});
       setStrategy('skip');
       onClose();
     } catch (error) {
@@ -90,6 +143,28 @@ export const BulkPlayerImportModal: React.FC<BulkPlayerImportModalProps> = ({
       'application/json;charset=utf-8'
     );
   };
+
+  const updateRow = (rowNumber: number, column: EditableImportColumn, value: string) => {
+    setRowOverrides((previous) => ({
+      ...previous,
+      [rowNumber]: { ...previous[rowNumber], [column]: value },
+    }));
+  };
+
+  const renderEditableCell = (
+    row: BulkPlayerImportRow,
+    column: EditableImportColumn,
+    label: string,
+    value: string | undefined
+  ) => (
+    <input
+      type="text"
+      aria-label={`${label}, satır ${row.rowNumber}`}
+      value={value || ''}
+      onChange={(event) => updateRow(row.rowNumber, column, event.target.value)}
+      className="w-full min-w-24 rounded border border-zinc-700 bg-[#0d0f14] px-2 py-1 text-zinc-100 focus:border-rose-700 focus:outline-none"
+    />
+  );
 
   return (
     <div
@@ -148,10 +223,12 @@ export const BulkPlayerImportModal: React.FC<BulkPlayerImportModalProps> = ({
           value={text}
           onChange={(event) => {
             setText(event.target.value);
+            setRowOverrides({});
             setImportError(null);
           }}
-          placeholder={'Kullanıcı Adı,Gerçek İsim,Discord Adı,Oyun Adı,Oyun İçi Kullanıcı Adı,Rank,Optimi ID\nAyaz,Ayaz Demir,ayaz#1234,Valorant,Ayaz#TR1,Elmas,OPT-123'}
+          placeholder={'Timestamp,Genel Takma Ad / Nickname (Etiketsiz),Ad Soyad,Öğrenci No,Discord Kullanıcı Adı,Oynadığınız Oyunu Seçin,Seçtiğiniz Oyundaki Oyun İçi Adınız (Etiket Dahil),Seçtiğiniz Oyundaki Güncel Rankınız / Liginiz,Optimi ID\n2025-03-01 10:30:00,ayaz#TR,Ayaz Demir,202400123,ayaz.discord,Valorant,Ayaz#TR1,Elmas,OPT-123'}
           rows={5}
+          aria-label="CSV veya Google Form verisi"
           className="mt-3 w-full resize-y rounded-lg border border-zinc-700 bg-[#0d0f14] p-3 font-mono text-xs text-zinc-100 placeholder:text-zinc-600 focus:border-rose-700 focus:outline-none"
         />
 
@@ -180,15 +257,19 @@ export const BulkPlayerImportModal: React.FC<BulkPlayerImportModalProps> = ({
               Önizlemeyi görmek için oyuncu verisi yapıştırın veya CSV/TXT dosyası seçin.
             </div>
           ) : (
-            <table className="w-full min-w-[760px] border-collapse text-left text-xs">
+            <table className="w-full min-w-[1120px] border-collapse text-left text-xs">
               <thead className="sticky top-0 bg-[#101218] text-zinc-400">
                 <tr>
                   <th className="px-3 py-2 font-medium">Satır</th>
                   <th className="px-3 py-2 font-medium">Durum</th>
-                  <th className="px-3 py-2 font-medium">Kullanıcı Adı</th>
-                  <th className="px-3 py-2 font-medium">Gerçek İsim</th>
+                  <th className="px-3 py-2 font-medium">Takma Ad</th>
+                  <th className="px-3 py-2 font-medium">Ad Soyad</th>
+                  <th className="px-3 py-2 font-medium">Öğrenci No</th>
                   <th className="px-3 py-2 font-medium">Discord</th>
-                  <th className="px-3 py-2 font-medium">Oyun / Oyun İçi Ad / Rank / Puan / Optimi ID</th>
+                  <th className="px-3 py-2 font-medium">Oyun</th>
+                  <th className="px-3 py-2 font-medium">Oyun İçi Ad</th>
+                  <th className="px-3 py-2 font-medium">Rank</th>
+                  <th className="px-3 py-2 font-medium">Optimi ID</th>
                 </tr>
               </thead>
               <tbody>
@@ -203,22 +284,21 @@ export const BulkPlayerImportModal: React.FC<BulkPlayerImportModalProps> = ({
                       </span>
                       {row.error && <div className="mt-1 max-w-48 text-[10px] text-rose-300">{row.error}</div>}
                     </td>
-                    <td className="max-w-48 truncate px-3 py-2 font-medium text-zinc-100">{row.nickname || '—'}</td>
-                    <td className="max-w-48 truncate px-3 py-2 text-zinc-300">{row.realName || '—'}</td>
-                    <td className="max-w-40 truncate px-3 py-2 text-zinc-400">{row.discord || '—'}</td>
-                    <td className="px-3 py-2 text-zinc-400">
-                      {isOtherGameSelection(row.gameName)
-                        ? 'Oyun seçilmedi'
-                        : [
-                            row.gameName,
-                            row.inGameName,
-                            row.rank,
-                            row.score && `Puan: ${row.score}`,
-                            row.optimiId && `Optimi ID: ${row.optimiId}`,
-                          ]
-                            .filter(Boolean)
-                            .join(' · ') || '—'}
+                    <td className="px-3 py-2">{renderEditableCell(row, 'nickname', 'Takma Ad', row.nickname)}</td>
+                    <td className="px-3 py-2">{renderEditableCell(row, 'realName', 'Ad Soyad', row.realName)}</td>
+                    <td className="px-3 py-2">{renderEditableCell(row, 'studentId', 'Öğrenci No', row.studentId)}</td>
+                    <td className="px-3 py-2">{renderEditableCell(row, 'discord', 'Discord', row.discord)}</td>
+                    <td className="px-3 py-2">
+                      {renderEditableCell(
+                        row,
+                        'gameName',
+                        'Oyun',
+                        isOtherGameSelection(row.gameName) ? 'DİĞER' : row.gameName
+                      )}
                     </td>
+                    <td className="px-3 py-2">{renderEditableCell(row, 'inGameName', 'Oyun İçi Ad', row.inGameName)}</td>
+                    <td className="px-3 py-2">{renderEditableCell(row, 'rank', 'Rank', row.rank)}</td>
+                    <td className="px-3 py-2">{renderEditableCell(row, 'optimiId', 'Optimi ID', row.optimiId)}</td>
                   </tr>
                 ))}
               </tbody>

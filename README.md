@@ -2,6 +2,8 @@
 
 Kulüp oyuncularını, takımlarını, oyunlarını ve turnuvalarını yöneten espor kulübü paneli.
 
+Oyuncu profillerinde isteğe bağlı öğrenci numarası bulunur. Toplu içe aktarma, yeni 8 sütunlu ve eski 7 sütunlu Google Forms tablolarını destekler.
+
 ## Başlangıç
 
 Gereksinimler: Node.js ve npm.

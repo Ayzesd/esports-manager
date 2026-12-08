@@ -73,6 +73,101 @@ describe('bulk player import', () => {
     });
   });
 
+  it('imports the new Google Forms order with student ID and role', () => {
+    const gameResult = addGame(createEmptyDatabase(), {
+      name: 'Valorant',
+      ranks: [],
+      roles: [],
+    });
+    const rows = parseBulkPlayerImport(
+      'Timestamp,Ad Soyad (Full Name),Öğrenci No (Student ID),Genel Kullanıcı Adı (Username),Oyun Seçimi (Game),Oyun İçi Kullanıcı Adı / IGN,Mevcut Rank / Lig,Rol / Mevki\n' +
+        '2025-03-01 10:30:00,"Ayaz, Şahin", 00123456 ,ayaz#TR,Valorant,Ayaz#TR1,Elmas,Duelist',
+      []
+    );
+
+    expect(rows[0]).toMatchObject({
+      realName: 'Ayaz, Şahin',
+      studentId: '00123456',
+      nickname: 'ayaz',
+      gameName: 'Valorant',
+      inGameName: 'Ayaz#TR1',
+      rank: 'Elmas',
+      role: 'Duelist',
+      status: 'new',
+    });
+
+    const imported = applyBulkPlayerImport(gameResult.db, rows, 'skip');
+    expect(imported.db.players[0]).toMatchObject({
+      realName: 'Ayaz, Şahin',
+      studentId: '00123456',
+      nickname: 'ayaz',
+    });
+    expect(imported.db.players[0].gameProfiles[0]).toMatchObject({
+      inGameName: 'Ayaz#TR1',
+      rank: 'Elmas',
+      primaryRole: 'Duelist',
+    });
+  });
+
+  it('maps all nine exact Google Form columns, strips the nickname tag, and keeps explicit IGN', () => {
+    const gameResult = addGame(createEmptyDatabase(), {
+      name: 'VALORANT',
+      ranks: [],
+      roles: [],
+    });
+    const rows = parseBulkPlayerImport(
+      'Zaman Damgası,Genel Takma Ad / Nickname (Etiketsiz),Ad Soyad,Öğrenci No,Discord Kullanıcı Adı,Oynadığınız Oyunu Seçin,Seçtiğiniz Oyundaki Oyun İçi Adınız (Etiket Dahil),Seçtiğiniz Oyundaki Güncel Rankınız / Liginiz,Optimi ID\n' +
+        '2026-12-08 16:00:00,shadow#EUW,Şahin Kaya,  001234  ,shadow.discord,Valorant,Shadow#EUW,Elmas,OPT-998',
+      []
+    );
+
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toMatchObject({
+      rowNumber: 2,
+      nickname: 'shadow',
+      realName: 'Şahin Kaya',
+      studentId: '001234',
+      discord: 'shadow.discord',
+      gameName: 'Valorant',
+      inGameName: 'Shadow#EUW',
+      rank: 'Elmas',
+      optimiId: 'OPT-998',
+      status: 'new',
+    });
+
+    const imported = applyBulkPlayerImport(gameResult.db, rows, 'skip');
+    expect(imported.db.players[0]).toMatchObject({
+      nickname: 'shadow',
+      realName: 'Şahin Kaya',
+      studentId: '001234',
+      discord: 'shadow.discord',
+      customFields: [expect.objectContaining({ title: 'Optimi ID', value: 'OPT-998' })],
+    });
+    expect(imported.db.players[0].gameProfiles[0]).toMatchObject({
+      gameId: gameResult.game.id,
+      inGameName: 'Shadow#EUW',
+      rank: 'Elmas',
+    });
+  });
+
+  it('uses a tagged nickname as IGN only when the explicit IGN column is empty', () => {
+    const rows = parseBulkPlayerImport(
+      'Timestamp,Genel Takma Ad / Nickname (Etiketsiz),Ad Soyad,Öğrenci No,Discord Kullanıcı Adı,Oynadığınız Oyunu Seçin,Seçtiğiniz Oyundaki Oyun İçi Adınız (Etiket Dahil),Seçtiğiniz Oyundaki Güncel Rankınız / Liginiz,Optimi ID\n' +
+        '2026-12-08 16:00:00,player#tag,Player Name,12345,player.discord,VALORANT,,Gold,OPT-1',
+      []
+    );
+
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toMatchObject({
+      nickname: 'player',
+      realName: 'Player Name',
+      studentId: '12345',
+      inGameName: 'player#tag',
+      rank: 'Gold',
+      optimiId: 'OPT-1',
+    });
+  });
+
   it('maps seven headerless columns with or without a leading timestamp', () => {
     const rows = parseBulkPlayerImport(
       'Ayaz,Ayaz Şahin,ayaz#1,Valorant,Ayaz#TR1,Elmas,OPT-1',
@@ -94,6 +189,79 @@ describe('bulk player import', () => {
       inGameName: 'Deniz#TR1',
       rank: 'Altın',
       optimiId: 'OPT-2',
+    });
+  });
+
+  it('detects headerless new eight-column rows and keeps legacy seven-column rows aligned', () => {
+    const newRows = parseBulkPlayerImport(
+      '2025-03-01 10:30:00,Ayaz Şahin,202400123,ayaz#TR,Valorant,Ayaz#TR1,Elmas,Duelist',
+      []
+    );
+    const oldRows = parseBulkPlayerImport(
+      '2025-03-01 10:30:00,Ayaz Şahin,ayaz#TR,Valorant,Ayaz#TR1,Elmas,Duelist',
+      []
+    );
+    const newRowsWithoutStudentId = parseBulkPlayerImport(
+      '2025-03-01 10:30:00,Ayaz Şahin,,ayaz#TR,DİĞER,,,',
+      []
+    );
+    const newRowsWithoutTimestamp = parseBulkPlayerImport(
+      'Ayaz Şahin,202400123,ayaz#TR,Valorant,Ayaz#TR1,Elmas,Duelist',
+      []
+    );
+    const newRowsWithoutTimestampStudentId = parseBulkPlayerImport(
+      'ayaz,Ayaz, ,ayaz.discord,Valorant,Ayaz#TR1,Elmas,OPT-1',
+      []
+    );
+    const previousStudentLayout = parseBulkPlayerImport(
+      'Ayaz Şahin,202400123,ayaz,Valorant,Ayaz#TR1,Elmas,Duelist,OPT-1',
+      []
+    );
+
+    expect(newRows[0]).toMatchObject({
+      realName: 'Ayaz Şahin',
+      studentId: '202400123',
+      nickname: 'ayaz',
+      gameName: 'Valorant',
+      rank: 'Elmas',
+      role: 'Duelist',
+    });
+    expect(oldRows[0]).toMatchObject({
+      realName: 'Ayaz Şahin',
+      nickname: 'ayaz',
+      studentId: undefined,
+      gameName: 'Valorant',
+      rank: 'Elmas',
+      role: 'Duelist',
+    });
+    expect(newRowsWithoutStudentId[0]).toMatchObject({
+      realName: 'Ayaz Şahin',
+      studentId: undefined,
+      nickname: 'ayaz',
+      gameName: 'DİĞER',
+    });
+    expect(newRowsWithoutTimestamp[0]).toMatchObject({
+      realName: 'Ayaz Şahin',
+      studentId: '202400123',
+      nickname: 'ayaz',
+      gameName: 'Valorant',
+      role: 'Duelist',
+    });
+    expect(newRowsWithoutTimestampStudentId[0]).toMatchObject({
+      nickname: 'ayaz',
+      realName: 'Ayaz',
+      studentId: undefined,
+      discord: 'ayaz.discord',
+      gameName: 'Valorant',
+      inGameName: 'Ayaz#TR1',
+      optimiId: 'OPT-1',
+    });
+    expect(previousStudentLayout[0]).toMatchObject({
+      nickname: 'ayaz',
+      realName: 'Ayaz Şahin',
+      studentId: '202400123',
+      gameName: 'Valorant',
+      optimiId: 'OPT-1',
     });
   });
 
@@ -217,6 +385,31 @@ describe('bulk player import', () => {
       customScore: '',
     });
     expect(db.players[0].gameProfiles[0].rank).toBe('Bronz');
+  });
+
+  it('updates a duplicate student ID when supplied and preserves it when blank', () => {
+    const existing = upsertPlayer(createEmptyDatabase(), {
+      nickname: 'Ayaz',
+      studentId: '202400001',
+      status: 'active',
+      gameProfiles: [],
+      customFields: [],
+    });
+    const header =
+      'Ad Soyad,Öğrenci No,Genel Kullanıcı Adı,Oyun Seçimi,Oyun İçi Kullanıcı Adı / IGN,Rank,Rol / Mevki\n';
+    const changedIdRows = parseBulkPlayerImport(
+      `${header}Ayaz Şahin,202400002,Ayaz,DİĞER,,,`,
+      existing.db.players
+    );
+    const changed = applyBulkPlayerImport(existing.db, changedIdRows, 'update');
+    expect(changed.db.players[0].studentId).toBe('202400002');
+
+    const blankIdRows = parseBulkPlayerImport(
+      `${header}Ayaz Şahin,,Ayaz,DİĞER,,,`,
+      changed.db.players
+    );
+    const unchanged = applyBulkPlayerImport(changed.db, blankIdRows, 'update');
+    expect(unchanged.db.players[0].studentId).toBe('202400002');
   });
 
   it('creates new players with a mapped game profile in a single import result', () => {

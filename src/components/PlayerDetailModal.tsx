@@ -4,6 +4,8 @@ import { Player, TournamentParticipant } from '../types/esports';
 import { PlayerStatusBadge } from './StatusBadge';
 import { copyToClipboard } from '../services/exportService';
 import { useEsports } from '../context/EsportsContext';
+import { PlayerIdentifierBadge } from './PlayerIdentifierBadge';
+import { getOptimiId, normalizePlayerIdentifierLabel } from '../utils/playerIdentifiers';
 
 interface PlayerDetailModalProps {
   isOpen: boolean;
@@ -36,6 +38,7 @@ export const PlayerDetailModal: React.FC<PlayerDetailModalProps> = ({
   const snap = participantSnapshot?.playerSnapshot;
   const nickname = snap ? snap.nickname : player!.nickname;
   const realName = snap ? snap.realName : player!.realName;
+  const studentId = snap?.studentId ?? player?.studentId;
   const discord = snap ? snap.discord : player!.discord;
   const generalNotes = snap ? snap.generalNotes : player!.generalNotes;
 
@@ -45,6 +48,10 @@ export const PlayerDetailModal: React.FC<PlayerDetailModalProps> = ({
       ? player.customFields
       : snap.customFields
     : player!.customFields;
+  const visibleCustomFields = customFields.filter(
+    (field) => normalizePlayerIdentifierLabel(field.title) !== 'optimiid'
+  );
+  const optimiId = getOptimiId(player?.customFields || []) || getOptimiId(customFields);
 
   const copyValue = async (label: string, val: string, key: string) => {
     const ok = await copyToClipboard(val);
@@ -131,6 +138,11 @@ export const PlayerDetailModal: React.FC<PlayerDetailModalProps> = ({
         </div>
 
         <div className="mt-4 space-y-4">
+          <div className="flex flex-wrap gap-2 rounded-lg border border-zinc-800 bg-[#101218] p-3.5">
+            <PlayerIdentifierBadge label="Öğrenci No" value={studentId} />
+            <PlayerIdentifierBadge label="Optimi ID" value={optimiId} />
+          </div>
+
           {generalNotes && (
             <div className="rounded-lg border border-zinc-800 bg-[#101218] p-3.5">
               <div className="mb-1 text-xs font-semibold text-zinc-400 uppercase">Genel Notlar</div>
@@ -263,13 +275,13 @@ export const PlayerDetailModal: React.FC<PlayerDetailModalProps> = ({
           <div className="rounded-lg border border-zinc-800 bg-[#101218] p-3.5">
             <div className="mb-2.5 flex items-center gap-1.5 text-xs font-semibold text-zinc-300 uppercase">
               <Tag className="h-4 w-4 text-rose-400" />
-              Özel Bilgi Kutuları ({customFields.length})
+              Özel Bilgi Kutuları ({visibleCustomFields.length})
             </div>
-            {customFields.length === 0 ? (
+            {visibleCustomFields.length === 0 ? (
               <p className="text-xs text-zinc-500">Özel bilgi kutusu eklenmemiş.</p>
             ) : (
               <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
-                {customFields.map((cf) => (
+                {visibleCustomFields.map((cf) => (
                   <div
                     key={cf.id}
                     className="rounded-lg border border-zinc-800 bg-[#151821] p-3"

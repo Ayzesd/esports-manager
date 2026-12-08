@@ -33,6 +33,7 @@ export function createPlayerSnapshotForTournament(
   return {
     nickname: player.nickname,
     realName: player.realName,
+    studentId: player.studentId,
     discord: player.discord,
     generalNotes: player.generalNotes,
     gameProfile: matchedProfile
@@ -169,6 +170,7 @@ export function deleteGame(db: EsportsDatabase, gameId: string): EsportsDatabase
 export interface PlayerInput {
   nickname: string;
   realName?: string;
+  studentId?: string;
   discord?: string;
   generalNotes?: string;
   status: 'active' | 'passive';
@@ -217,6 +219,7 @@ export function upsertPlayer(
       ...existing,
       nickname,
       realName: input.realName?.trim() || undefined,
+      studentId: input.studentId?.trim() || undefined,
       discord: input.discord?.trim() || undefined,
       generalNotes: input.generalNotes?.trim() || undefined,
       status: input.status,
@@ -237,6 +240,7 @@ export function upsertPlayer(
     id: generateId('player'),
     nickname,
     realName: input.realName?.trim() || undefined,
+    studentId: input.studentId?.trim() || undefined,
     discord: input.discord?.trim() || undefined,
     generalNotes: input.generalNotes?.trim() || undefined,
     status: input.status,
